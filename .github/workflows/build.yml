@@ -14,10 +14,12 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
 
-    - name: Setup Gradle
+    - name: Setup Gradle (Pinned to 8.6 to fix AGP 8.2 incompatibility)
       uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: 8.6
 
-    - name: Build with Gradle (Tanpa gradlew)
+    - name: Build with Gradle
       run: gradle assembleDebug
 
     - name: Upload APK Artifact
