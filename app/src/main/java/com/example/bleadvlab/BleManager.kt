@@ -3,24 +3,41 @@ package com.example.bleadvlab
 import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.Context
+import android.os.ParcelUuid
 import kotlinx.coroutines.*
 
 class BleManager(private val context: Context) {
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
     private var advertiser = bluetoothAdapter?.bluetoothLeAdvertiser
+    private var scanner = bluetoothAdapter?.bluetoothLeScanner
+    
     private var isRunning = false
     private var job: Job? = null
 
-    fun start(hexData: String, logCallback: (String) -> Unit) {
+    // List Payload untuk Auto Rotate
+    private val presetPayloads = listOf(
+        "0719070E200B1400000000", // Apple
+        "030080",                 // Windows
+        "03032CFE1EFF0600030080"  // Android Fast Pair
+    )
+
+    fun start(isAutoRotate: Boolean, customHex: String, logCallback: (String) -> Unit) {
         if (advertiser == null) {
             logCallback("Error: Device does not support BLE Advertising")
             return
         }
         isRunning = true
         job = CoroutineScope(Dispatchers.IO).launch {
-            val payload = hexStringToByteArray(hexData)
+            var index = 0
             while (isRunning) {
+                val payloadHex = if (isAutoRotate) {
+                    presetPayloads[index % presetPayloads.size]
+                } else {
+                    customHex
+                }
+                
+                val payload = hexStringToByteArray(payloadHex)
                 val data = AdvertiseData.Builder()
                     .addManufacturerData(0x004C, payload)
                     .setIncludeDeviceName(false)
@@ -32,11 +49,16 @@ class BleManager(private val context: Context) {
                 
                 withContext(Dispatchers.Main) {
                     advertiser?.startAdvertising(settings, data, callback)
+                    if (isAutoRotate) {
+                        val name = when(index % 3) { 0 -> "Apple"; 1 -> "Windows"; else -> "Android" }
+                        logCallback("Broadcasting: $name Profile...")
+                    }
                 }
-                delay(300) // Jeda transmisi
+                delay(300)
                 withContext(Dispatchers.Main) {
                     advertiser?.stopAdvertising(callback)
                 }
+                index++
             }
         }
     }
@@ -47,10 +69,18 @@ class BleManager(private val context: Context) {
         try { advertiser?.stopAdvertising(callback) } catch (e: Exception) {}
     }
 
-    private val callback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {}
-        override fun onStartFailure(errorCode: Int) {}
+    // Fitur Scan Perangkat di Sekitar
+    fun startScan(onDeviceFound: (String) -> Unit) {
+        scanner?.startScan(object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val device = result.device
+                val name = device.name ?: "Unknown"
+                onDeviceFound("$name [${device.address}]")
+            }
+        })
     }
+
+    private val callback = object : AdvertiseCallback() {}
 
     private fun hexStringToByteArray(s: String): ByteArray {
         val len = s.length

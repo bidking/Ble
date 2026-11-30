@@ -13,6 +13,15 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    
+    // KODE UNTUK MENGUBAH NAMA FILE APK MENJADI BleAdvLab.apk
+    applicationVariants.all {
+        val variant = this
+        variant.outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = "BleAdvLab.apk"
+        }
+    }
+
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
     compileOptions {
