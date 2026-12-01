@@ -7,13 +7,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
@@ -39,6 +43,10 @@ fun AppScreen(activity: ComponentActivity) {
     
     val ble = remember { BleManager(activity) }
 
+    DisposableEffect(Unit) {
+        onDispose { ble.stop() }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         log = "Permissions resolved."
     }
@@ -59,16 +67,14 @@ fun AppScreen(activity: ComponentActivity) {
         
         Spacer(Modifier.height(8.dp))
         
-        // Fitur Auto Rotate
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = isAutoRotate, onCheckedChange = { isAutoRotate = it })
             Spacer(Modifier.width(8.dp))
-            Text("Auto-Rotate Payload (Apple/Win/Android)")
+            Text("Auto-Rotate Payload")
         }
 
         Spacer(Modifier.height(8.dp))
         
-        // Manual Input (Disabled kalau auto rotate nyala)
         OutlinedTextField(
             value = hex, onValueChange = { hex = it },
             label = { Text("Custom Hex (Manual)") }, 
@@ -85,7 +91,6 @@ fun AppScreen(activity: ComponentActivity) {
 
         Spacer(Modifier.height(16.dp))
         
-        // Fitur Scan
         Button(onClick = { 
             scannedDevices = emptyList()
             ble.startScan { device -> 
@@ -103,9 +108,23 @@ fun AppScreen(activity: ComponentActivity) {
         
         Spacer(Modifier.height(8.dp))
         
+        // UI Daftar Perangkat dengan Indikator Hijau
         LazyColumn(modifier = Modifier.weight(1f)) {
             items(scannedDevices) { device ->
-                Text(device, style = MaterialTheme.typography.bodySmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                ) {
+                    // Indikator (Hijau jika Running, Abu-abu jika Stop)
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(if (isRunning) Color.Green else Color.Gray)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(device, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }

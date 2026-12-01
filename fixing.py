@@ -1,152 +1,6 @@
 import os
 
-project_dir = "."
-
-# 1. UPDATE build.gradle.kts (Ubah nama APK)
-gradle_kts = """plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-}
-
-android {
-    namespace = "com.example.bleadvlab"
-    compileSdk = 34
-    defaultConfig {
-        applicationId = "com.example.bleadvlab"
-        minSdk = 21
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
-    }
-    
-    // KODE UNTUK MENGUBAH NAMA FILE APK MENJADI BleAdvLab.apk
-    applicationVariants.all {
-        val variant = this
-        variant.outputs.all {
-            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = "BleAdvLab.apk"
-        }
-    }
-
-    buildFeatures { compose = true }
-    composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions { jvmTarget = "17" }
-}
-
-dependencies {
-    implementation("androidx.core:core-ktx:1.12.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
-    implementation("androidx.activity:activity-compose:1.8.2")
-    implementation(platform("androidx.compose:compose-bom:2023.08.00"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-}
-"""
-
-# 2. UPDATE BleManager.kt (Tambah fitur Scan & Auto Rotate)
-ble_manager = """package com.example.bleadvlab
-
-import android.bluetooth.*
-import android.bluetooth.le.*
-import android.content.Context
-import android.os.ParcelUuid
-import kotlinx.coroutines.*
-
-class BleManager(private val context: Context) {
-    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-    private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
-    private var advertiser = bluetoothAdapter?.bluetoothLeAdvertiser
-    private var scanner = bluetoothAdapter?.bluetoothLeScanner
-    
-    private var isRunning = false
-    private var job: Job? = null
-
-    // List Payload untuk Auto Rotate
-    private val presetPayloads = listOf(
-        "0719070E200B1400000000", // Apple
-        "030080",                 // Windows
-        "03032CFE1EFF0600030080"  // Android Fast Pair
-    )
-
-    fun start(isAutoRotate: Boolean, customHex: String, logCallback: (String) -> Unit) {
-        if (advertiser == null) {
-            logCallback("Error: Device does not support BLE Advertising")
-            return
-        }
-        isRunning = true
-        job = CoroutineScope(Dispatchers.IO).launch {
-            var index = 0
-            while (isRunning) {
-                val payloadHex = if (isAutoRotate) {
-                    presetPayloads[index % presetPayloads.size]
-                } else {
-                    customHex
-                }
-                
-                val payload = hexStringToByteArray(payloadHex)
-                val data = AdvertiseData.Builder()
-                    .addManufacturerData(0x004C, payload)
-                    .setIncludeDeviceName(false)
-                    .build()
-                val settings = AdvertiseSettings.Builder()
-                    .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                    .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                    .setConnectable(false).build()
-                
-                withContext(Dispatchers.Main) {
-                    advertiser?.startAdvertising(settings, data, callback)
-                    if (isAutoRotate) {
-                        val name = when(index % 3) { 0 -> "Apple"; 1 -> "Windows"; else -> "Android" }
-                        logCallback("Broadcasting: $name Profile...")
-                    }
-                }
-                delay(300)
-                withContext(Dispatchers.Main) {
-                    advertiser?.stopAdvertising(callback)
-                }
-                index++
-            }
-        }
-    }
-
-    fun stop() {
-        isRunning = false
-        job?.cancel()
-        try { advertiser?.stopAdvertising(callback) } catch (e: Exception) {}
-    }
-
-    // Fitur Scan Perangkat di Sekitar
-    fun startScan(onDeviceFound: (String) -> Unit) {
-        scanner?.startScan(object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val device = result.device
-                val name = device.name ?: "Unknown"
-                onDeviceFound("$name [${device.address}]")
-            }
-        })
-    }
-
-    private val callback = object : AdvertiseCallback() {}
-
-    private fun hexStringToByteArray(s: String): ByteArray {
-        val len = s.length
-        val data = ByteArray(len / 2)
-        var i = 0
-        while (i < len) {
-            data[i / 2] = ((Character.digit(s[i], 16) shl 4) + Character.digit(s[i + 1], 16)).toByte()
-            i += 2
-        }
-        return data
-    }
-}
-"""
-
-# 3. UPDATE MainActivity.kt (Tambah UI Switch & Tombol Scan)
-main_activity = """package com.example.bleadvlab
+main_activity_code = """package com.example.bleadvlab
 
 import android.Manifest
 import android.os.Build
@@ -155,13 +9,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
@@ -187,6 +45,10 @@ fun AppScreen(activity: ComponentActivity) {
     
     val ble = remember { BleManager(activity) }
 
+    DisposableEffect(Unit) {
+        onDispose { ble.stop() }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         log = "Permissions resolved."
     }
@@ -207,16 +69,14 @@ fun AppScreen(activity: ComponentActivity) {
         
         Spacer(Modifier.height(8.dp))
         
-        // Fitur Auto Rotate
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = isAutoRotate, onCheckedChange = { isAutoRotate = it })
             Spacer(Modifier.width(8.dp))
-            Text("Auto-Rotate Payload (Apple/Win/Android)")
+            Text("Auto-Rotate Payload")
         }
 
         Spacer(Modifier.height(8.dp))
         
-        // Manual Input (Disabled kalau auto rotate nyala)
         OutlinedTextField(
             value = hex, onValueChange = { hex = it },
             label = { Text("Custom Hex (Manual)") }, 
@@ -233,7 +93,6 @@ fun AppScreen(activity: ComponentActivity) {
 
         Spacer(Modifier.height(16.dp))
         
-        // Fitur Scan
         Button(onClick = { 
             scannedDevices = emptyList()
             ble.startScan { device -> 
@@ -251,63 +110,40 @@ fun AppScreen(activity: ComponentActivity) {
         
         Spacer(Modifier.height(8.dp))
         
+        // UI Daftar Perangkat dengan Indikator Hijau
         LazyColumn(modifier = Modifier.weight(1f)) {
             items(scannedDevices) { device ->
-                Text(device, style = MaterialTheme.typography.bodySmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                ) {
+                    // Indikator (Hijau jika Running, Abu-abu jika Stop)
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(if (isRunning) Color.Green else Color.Gray)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(device, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
 }
 """
 
-# 4. UPDATE Workflow (Path APK disesuaikan dengan nama baru)
-workflow_yml = """name: Build APK
-on: [push, workflow_dispatch]
+file_path = "app/src/main/java/com/example/bleadvlab/MainActivity.kt"
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-    - name: Checkout Code
-      uses: actions/checkout@v4
+# Pastikan folder target ada
+os.makedirs(os.path.dirname(file_path), exist_ok=True)
 
-    - name: Set up JDK 17
-      uses: actions/setup-java@v4
-      with:
-        java-version: '17'
-        distribution: 'temurin'
+# Tulis file
+with open(file_path, "w") as f:
+    f.write(main_activity_code)
 
-    - name: Setup Gradle
-      uses: gradle/actions/setup-gradle@v3
-      with:
-        gradle-version: 8.6
-
-    - name: Build with Gradle
-      run: gradle assembleDebug
-
-    - name: Create Release
-      uses: softprops/action-gh-release@v1
-      with:
-        tag_name: v1.0.${{ github.run_number }}
-        name: Release v1.0.${{ github.run_number }}
-        files: app/build/outputs/apk/debug/BleAdvLab.apk
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-"""
-
-# Eksekusi penulisan file
-files = {
-    "app/build.gradle.kts": gradle_kts,
-    "app/src/main/java/com/example/bleadvlab/BleManager.kt": ble_manager,
-    "app/src/main/java/com/example/bleadvlab/MainActivity.kt": main_activity,
-    ".github/workflows/build.yml": workflow_yml
-}
-
-for path, content in files.items():
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(content)
-
-print("[SUKSES] Fitur Auto-Rotate, Scan, dan Rename APK berhasil ditambahkan!")
+print(f"[SUKSES] File {file_path} berhasil diperbarui dengan indikator hijau!")
+print("Silakan jalankan:")
+print("1. git add .")
+print("2. git commit -m 'feat: add green spam indicator'")
+print("3. git push")
